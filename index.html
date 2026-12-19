@@ -22,29 +22,12 @@
     overflow: hidden; cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none;
     padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
   }
-  /* Light spill: the burst's own glow, stretched across the page so the
-     whole room warms and fades with the shell. */
-  #light {
-    position: fixed; inset: -6vmax; width: calc(100% + 12vmax); height: calc(100% + 12vmax);
-    pointer-events: none; opacity: .8; filter: blur(44px) saturate(1.25); transition: opacity 1.4s;
-  }
-  @media (hover: none) { #light { filter: none; opacity: .5; } }
   .veil {
     position: fixed; inset: 0; z-index: 2; pointer-events: none;
     background: radial-gradient(130% 95% at 50% 44%, transparent 50%, rgba(0, 0, 0, .62));
   }
-  .stage { position: relative; z-index: 1; width: var(--w); animation: rise 3.2s .15s cubic-bezier(.22, .6, .2, 1) both; }
-  /* On wide screens the frame melts into the glow instead of ending in a hard edge. */
-  @media (min-aspect-ratio: 9/10) {
-    .stage {
-      -webkit-mask: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent), linear-gradient(transparent, #000 8%);
-      -webkit-mask-composite: source-in;
-      mask: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent), linear-gradient(transparent, #000 8%);
-      mask-composite: intersect;
-    }
-  }
-  /* The scene is authored at 1080x1200; keep that exact 9:10 shape at every size. */
-  #sky { display: block; width: 100%; height: auto; aspect-ratio: 9 / 10; }
+  .stage { position: fixed; inset: 0; z-index: 1; animation: rise 3.2s .15s cubic-bezier(.22, .6, .2, 1) both; }
+  #sky { display: block; width: 100%; height: 100%; object-fit: cover; }
   .hint {
     position: fixed; z-index: 3; left: 0; right: 0; text-align: center; pointer-events: none;
     bottom: max(22px, env(safe-area-inset-bottom, 0px));
@@ -57,7 +40,6 @@
 </style>
 </head>
 <body>
-<canvas id="light" width="36" height="40" aria-hidden="true"></canvas>
 <div class="veil"></div>
 <div class="stage">
 <canvas id="sky" width="1080" height="1200" role="img"
@@ -117,11 +99,22 @@ const BREAK = 3.50;
 const CENTER = [540, 514];
 
 /* The scene's geometry, measured off the reel's frames. */
-const W = 1080, H = 1200;        // canvas coordinate space
 const CELL = 8;                  // one ASCII character per 8px cell
+/* The reel is composed for 1080x1200. Here the scene takes the shape of
+   the screen: a wide one gets more bridge, city and water either side
+   of the shell, a tall one more sky above and water below, and the
+   reel's own elements keep their place around the shell. OX is the
+   extra on each side; OYT and OYB the extra above and below. */
+const VIEW = innerWidth / Math.max(innerHeight, 1);
+const snap = v => Math.round(v / CELL) * CELL;
+const OX = VIEW > 0.9 ? snap(Math.min(760, (1200 * VIEW - 1080) / 2)) : 0;
+const OYX = VIEW < 0.9 ? Math.min(800, 1080 / VIEW - 1200) : 0;
+const OYT = snap(OYX * 0.6), OYB = snap(OYX * 0.4);
+const W = 1080 + 2 * OX, H = 1200 + OYT + OYB;   // canvas coordinate space
 const COLS = W / CELL, ROWS = H / CELL;
-const DECK = 1056;               // bridge deck / waterline
-const PYLONS = [185, 895], PYLON_TOP = 935;
+const DECK = 1056 + OYT;         // bridge deck / waterline
+const PYLONS = [185 + OX, 895 + OX], PYLON_TOP = 935 + OYT;
+CENTER[0] += OX; CENTER[1] += OYT;
 const RAMP = " .':!|!x**+#";      // brightness -> glyph
 
 /* Seeded RNG, so the shell breaks the same beautiful way on every loop. */
@@ -265,7 +258,7 @@ for (const b of willow) {
 const embers = [];
 for (let i = 0; i < 170; i++) {
   embers.push({
-    x: 540 + (rng() * 2 - 1) * 445, y: rr(600, 800),
+    x: CENTER[0] + (rng() * 2 - 1) * 445, y: rr(600, 800) + OYT,
     start: rr(4.2, 8.6), fall: rr(24, 52), sway: rr(-14, 14),
     life: rr(5, 8.5), phase: rng() * 2 * pi, freq: rr(3, 7),
     size: rr(18, 36),
@@ -274,8 +267,8 @@ for (let i = 0; i < 170; i++) {
 
 /* Stars, skyline, water sparkle, fuse sparks — the quiet supporting cast. */
 const stars = [];
-for (let i = 0; i < 280; i++)
-  stars.push({ x: rng() * W, y: Math.pow(rng(), 1.15) * 1000, b: rr(0.10, 0.42), phase: rng() * 2 * pi });
+for (let i = 0, n = Math.round(280 * W * H / (1080 * 1200)); i < n; i++)
+  stars.push({ x: rng() * W, y: Math.pow(rng(), 1.15) * (1000 + OYT), b: rr(0.10, 0.42), phase: rng() * 2 * pi });
 
 const lamps = [];
 for (let x = 14; x < W; x += 36) lamps.push({ x: x + rr(-3, 3), phase: rng() * 2 * pi });
@@ -927,12 +920,12 @@ class NightSky {
     ctx.fillRect(0, 0, W, H);
     ctx.globalCompositeOperation = "lighter";
     if (quality.bloom) {
-      btx.clearRect(0, 0, 270, 300);
-      btx.drawImage(glyphCanvas, 0, 0, 270, 300);
-      ttx.clearRect(0, 0, 81, 90);
-      ttx.drawImage(bloomCanvas, 0, 0, 81, 90);
-      wtx.clearRect(0, 0, 18, 20);
-      wtx.drawImage(tightCanvas, 0, 0, 18, 20);
+      btx.clearRect(0, 0, BW, BH);
+      btx.drawImage(glyphCanvas, 0, 0, BW, BH);
+      ttx.clearRect(0, 0, TW, TH);
+      ttx.drawImage(bloomCanvas, 0, 0, TW, TH);
+      wtx.clearRect(0, 0, WW, WH);
+      wtx.drawImage(tightCanvas, 0, 0, WW, WH);
       ctx.globalAlpha = 0.62;
       ctx.drawImage(wideCanvas, 0, 0, W, H);
       ctx.globalAlpha = 0.92;
@@ -975,9 +968,12 @@ function pyramid(w, h) {
   x.imageSmoothingQuality = "low";
   return [c, x];
 }
-const [bloomCanvas, btx] = pyramid(270, 300);
-const [tightCanvas, ttx] = pyramid(81, 90);
-const [wideCanvas, wtx] = pyramid(18, 20);
+const BW = Math.round(W / 4), BH = Math.round(H / 4);
+const TW = Math.round(W / 13.333), TH = Math.round(H / 13.333);
+const WW = Math.round(W / 60), WH = Math.round(H / 60);
+const [bloomCanvas, btx] = pyramid(BW, BH);
+const [tightCanvas, ttx] = pyramid(TW, TH);
+const [wideCanvas, wtx] = pyramid(WW, WH);
 
 /* Internal resolution follows how big the canvas actually is on
    screen, not the 1080 the scene is authored at. A phone was
@@ -1004,7 +1000,7 @@ function fitCanvas(full) {
   if (full) baseWidth = W;
   else {
     const css = canvas.clientWidth || W;
-    baseWidth = clamp(Math.round(css * Math.min(devicePixelRatio || 1, 2)), 480, TOUCH ? 810 : W);
+    baseWidth = clamp(Math.round(css * Math.min(devicePixelRatio || 1, 2)), 480, TOUCH ? Math.round(W * 0.75) : W);
   }
   applyResolution();
 }
@@ -1013,7 +1009,12 @@ fitCanvas(false);
 /* Playback installs this; a frozen frame would rather keep its
    pixels than be resized out from under itself. */
 let onResize = null;
-addEventListener("resize", () => { if (onResize) onResize(); });
+let reflow = 0;
+addEventListener("resize", () => {
+  if (onResize) onResize();
+  clearTimeout(reflow);
+  reflow = setTimeout(() => { if (Math.abs(innerWidth / innerHeight / VIEW - 1) > 0.2) location.reload(); }, 300);
+});
 
 /* The loop breathes: the frame dips through black at the end and
    rises from it at the start, instead of cutting. */
@@ -1032,7 +1033,7 @@ const distantShells = [];
 {
   const r = Random(0x5EED), q = (lo, hi) => lo + r() * (hi - lo);
   [0.8, 2.0, 12.8, 14.2, 15.4].forEach((t0, n) => distantShells.push({
-    t0, x: n % 2 ? q(790, 990) : q(90, 290), y: q(240, 500), R: q(58, 96), life: q(1.9, 2.5),
+    t0, x: CENTER[0] + (n % 2 ? 1 : -1) * q(260, 470 + OX * 0.85), y: q(240, 500) + OYT, R: q(58, 96) * (1 + OX / 900), life: q(1.9, 2.5),
     colour: n === 1 ? [0.62, 0.78, 1] : mix3(AMBER, WHITE_GOLD, q(0.2, 0.8)),
     sparks: Array.from({ length: 44 }, () => { const th = r() * 2 * pi; return [cos(th), sin(th), q(0.7, 1.05)]; }),
   }));
@@ -1052,27 +1053,6 @@ function distant(sky, t) {
       }
     }
     sky.star(s.x, s.y, s.R * 0.9, 0.55 * (1 - smooth(0, 0.4, a)), STAR_GOLD);
-  }
-}
-
-/* Light spill. The bloom pyramid already holds a blurred copy of the
-   scene (wideCanvas); drawing it three times, additively, into a tiny
-   canvas that the page stretches behind everything lets the burst light
-   the room. Costs a few hundred pixels per frame. The hairline under the
-   frame tracks the timeline. */
-const lightEl = document.getElementById("light"), lightCtx = lightEl.getContext("2d");
-function lightFrame(t) {
-  if (!quality.bloom) { lightEl.style.opacity = 0; return; }   // bottom of the ladder: no spill
-  lightEl.style.opacity = "";
-  lightCtx.globalCompositeOperation = "copy";
-  lightCtx.drawImage(wideCanvas, 0, 0, 36, 40);
-  lightCtx.globalCompositeOperation = "lighter";
-  lightCtx.drawImage(wideCanvas, 0, 0, 36, 40);
-  lightCtx.drawImage(wideCanvas, 0, 0, 36, 40);
-  const f = loopDim(t);
-  if (f > 0.004) {
-    lightCtx.globalCompositeOperation = "source-over";
-    lightCtx.globalAlpha = f; lightCtx.fillStyle = "#000"; lightCtx.fillRect(0, 0, 36, 40); lightCtx.globalAlpha = 1;
   }
 }
 
@@ -1111,7 +1091,7 @@ function fireworks(t) {
 /* ?t=5.5 freezes the animation at that second — handy for screenshots.
    Stills always get full quality at the full 1080: the ladder is for
    motion, and it shouldn't change a frame you've stopped to look at. */
-function still(t) { setQualityLevel(0); fitCanvas(true); fireworks(t); lightFrame(t); }
+function still(t) { setQualityLevel(0); fitCanvas(true); fireworks(t); }
 
 const frozen = new URLSearchParams(location.search).get("t");
 if (frozen !== null && isFinite(parseFloat(frozen))) {
@@ -1184,7 +1164,7 @@ if (frozen !== null && isFinite(parseFloat(frozen))) {
 
     const began = performance.now();
     const tt = ((now - start) / 1000) % LENGTH;
-    fireworks(tt); lightFrame(tt);
+    fireworks(tt);
     const work = performance.now() - began;
 
     emaWork += (work - emaWork) * 0.07;

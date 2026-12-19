@@ -1,0 +1,1210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<meta name="description" content="A golden firework blooms over a quiet bridge at night." />
+<link rel="icon" href="data:," />
+<title>Golden Willow</title>
+<meta name="theme-color" content="#000000" />
+<meta property="og:title" content="Golden Willow" />
+<meta property="og:description" content="A golden firework blooms over a quiet bridge at night." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;1,500&display=swap" rel="stylesheet" />
+<style>
+  :root { --cap: 0px; --w: min(100vw, calc((100dvh - var(--cap)) * 0.9)); --gold: 236, 214, 170; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #000; }
+  body {
+    min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    overflow: hidden; cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none;
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+  }
+  /* Light spill: the burst's own glow, stretched across the page so the
+     whole room warms and fades with the shell. */
+  #light {
+    position: fixed; inset: -6vmax; width: calc(100% + 12vmax); height: calc(100% + 12vmax);
+    pointer-events: none; opacity: .8; filter: blur(44px) saturate(1.25); transition: opacity 1.4s;
+  }
+  @media (hover: none) { #light { filter: none; opacity: .5; } }
+  .veil {
+    position: fixed; inset: 0; z-index: 2; pointer-events: none;
+    background: radial-gradient(130% 95% at 50% 44%, transparent 50%, rgba(0, 0, 0, .62));
+  }
+  .stage { position: relative; z-index: 1; width: var(--w); animation: rise 3.2s .15s cubic-bezier(.22, .6, .2, 1) both; }
+  /* On wide screens the frame melts into the glow instead of ending in a hard edge. */
+  @media (min-aspect-ratio: 9/10) {
+    .stage {
+      -webkit-mask: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent), linear-gradient(transparent, #000 8%);
+      -webkit-mask-composite: source-in;
+      mask: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent), linear-gradient(transparent, #000 8%);
+      mask-composite: intersect;
+    }
+  }
+  /* The scene is authored at 1080x1200; keep that exact 9:10 shape at every size. */
+  #sky { display: block; width: 100%; height: auto; aspect-ratio: 9 / 10; }
+  .hint {
+    position: fixed; z-index: 3; left: 0; right: 0; text-align: center; pointer-events: none;
+    bottom: max(22px, env(safe-area-inset-bottom, 0px));
+    font: italic 500 16px "Cormorant Garamond", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+    letter-spacing: .03em; color: rgba(205, 212, 235, .55); animation: hint 9s 6s both;
+  }
+  @keyframes hint { 0%, 100% { opacity: 0; } 20%, 70% { opacity: 1; } }
+  @keyframes rise { from { opacity: 0; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .stage { animation: none; } .hint { display: none; } }
+</style>
+</head>
+<body>
+<canvas id="light" width="36" height="40" aria-hidden="true"></canvas>
+<div class="veil"></div>
+<div class="stage">
+<canvas id="sky" width="1080" height="1200" role="img"
+  aria-label="ASCII animation: a rocket rises from a cable-stayed bridge at night, bursts into a golden chrysanthemum with coloured satellite shells, then cascades down as a golden willow reflected in the water."></canvas>
+</div>
+<div class="hint">click anywhere to replay</div>
+
+<script>
+"use strict";
+/* =========================================================================
+   The exact code shown in the reel, transcribed line by line from the
+   editor beneath the animation. The reel only ever shows this one
+   function — NightSky, ascent, satellites, willow and friends live
+   off-screen — so this file keeps the function below exactly as typed
+   (same names, same constants, same order of calls) and builds the
+   missing pieces underneath it in the same ASCII-glyph style.
+
+"""La Maritza | Golden willow"""
+from math import pi, sin, cos, exp, sqrt
+from random import Random
+from pathlib import Path
+import ctypes as ct
+import numpy as np
+
+FPS, LENGTH = 60, 18
+BREAK = 3.50
+CENTER = (540, 514)
+
+def fireworks(t):
+    sky = NightSky(t)
+    sky.city_lights()
+    if t < BREAK:
+        path = ascent(CENTER, BREAK)
+        heat = flame(t / BREAK)
+        sky.fuse(path, t, heat, "|!:..+'")
+    else:
+        age = t - BREAK
+        sky.flash(CENTER, age)
+        spread = age * (1 - .27*exp(-age))
+        sky.chrysanthemum(CENTER, spread)
+        for shell in satellites:
+            dt = age - shell.delay
+            if dt < shell.life:
+                sky.bloom(shell, dt)
+        fall = gravity(age, drag=0.29)
+        for branch in willow:
+            if age < branch.life:
+                sky.cascade(branch, age, fall)
+    sky.reflect(sin(2 * pi * t / 3))
+    return sky.expose()
+   ========================================================================= */
+
+const { PI: pi, sin, cos, exp, sqrt } = Math;
+
+const FPS = 60, LENGTH = 18;
+const BREAK = 3.50;
+const CENTER = [540, 514];
+
+/* The scene's geometry, measured off the reel's frames. */
+const W = 1080, H = 1200;        // canvas coordinate space
+const CELL = 8;                  // one ASCII character per 8px cell
+const COLS = W / CELL, ROWS = H / CELL;
+const DECK = 1056;               // bridge deck / waterline
+const PYLONS = [185, 895], PYLON_TOP = 935;
+const RAMP = " .':!|!x**+#";      // brightness -> glyph
+
+/* Seeded RNG, so the shell breaks the same beautiful way on every loop. */
+function Random(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rng = Random(0x1A9A17);
+const rr = (lo, hi) => lo + rng() * (hi - lo);
+const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
+const smooth = (lo, hi, v) => { const x = clamp((v - lo) / (hi - lo), 0, 1); return x * x * (3 - 2 * x); };
+const mix3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+
+/* A direction on the unit sphere, projected flat. Sparks thrown this way
+   pile up towards the rim of the shell and thin out in the middle, which
+   is exactly how the reel's sphere reads — and it leaves the interior
+   open enough for the coloured satellites to shine through. */
+function sphereDir() {
+  const z = rng() * 2 - 1, th = rng() * 2 * pi, s = sqrt(1 - z * z);
+  return [s * cos(th), s * sin(th), z];
+}
+
+/* ------------------------------- colours ------------------------------- */
+const WHITE_GOLD = [1.0, 0.90, 0.68];
+const GOLD       = [1.0, 0.78, 0.38];
+const AMBER      = [1.0, 0.64, 0.22];
+const STEEL      = [0.55, 0.70, 1.0];   // pale steel-blue cables
+const LAMP       = [1.0, 0.80, 0.48];
+const BEACON     = [1.0, 0.16, 0.12];
+
+/* =========================================================================
+   The cast. Everything here is precomputed once with the seeded RNG, and
+   every position below is an analytic function of t — nothing integrates
+   state frame to frame, so freezing the animation at any t is exact.
+   ========================================================================= */
+
+/* Chrysanthemum: the big white-gold shell of short radial dashed streaks. */
+const shellSparks = [];
+for (let i = 0; i < 1650; i++) {
+  const d = sphereDir();
+  const inner = rng() < 0.12;
+  shellSparks.push({
+    dx: d[0], dy: d[1], dz: d[2],
+    reach: inner ? rr(0.78, 0.90) : rr(0.92, 1.02),
+    bright: rr(0.65, 1.25) * (0.78 + 0.30 * (d[2] * 0.5 + 0.5)),
+    colour: mix3(AMBER, WHITE_GOLD, Math.pow(rng(), 0.6)),
+    phase: rng() * 2 * pi, freq: rr(5, 11), trail: null,
+    life: rr(4.2, 7.4),
+    star: rng() < 0.022,               // a few tips carry a star sparkle
+  });
+}
+
+for (const p of shellSparks) p.trail = mix3(AMBER, p.colour, 0.35);
+
+/* Crackle: the little secondary starbursts that fill the sphere around
+   t=8, each one popping somewhere inside the shell and fizzling out. */
+const crackle = [];
+for (let i = 0; i < 260; i++) {
+  const d = sphereDir(), sparks = [];
+  for (let j = 0; j < 15; j++) {
+    const th = rng() * 2 * pi;
+    sparks.push([cos(th), sin(th), rr(0.45, 1), rng() * 2 * pi]);
+  }
+  crackle.push({
+    dx: d[0], dy: d[1], reach: rr(0.35, 0.97),
+    start: rr(2.2, 6.0), life: rr(0.7, 1.3), size: rr(22, 46),
+    colour: mix3(GOLD, WHITE_GOLD, rng()), sparks,
+    star: rng() < 0.25,
+  });
+}
+
+/* Satellites: the coloured clusters that bloom inside the gold shell.
+   This is the part worth lingering on, so the layout is placed by hand
+   from the t=5.5 frame — purple and teal upper left, blue at the top,
+   magenta dead centre, cyan to the right, green and pink below — and
+   each ball is dense and fully saturated. */
+const satellites = [
+  { at: [-150, -100], r: 62, colour: [0.60, 0.30, 1.00], delay: 0.45 },  // purple
+  { at: [ -58,  -72], r: 68, colour: [0.05, 0.95, 0.80], delay: 0.35 },  // teal
+  { at: [  52, -148], r: 64, colour: [0.28, 0.48, 1.00], delay: 0.60 },  // blue
+  { at: [ -22, -158], r: 46, colour: [1.00, 0.16, 0.24], delay: 0.80 },  // red
+  { at: [  38,  -48], r: 66, colour: [1.00, 0.20, 0.76], delay: 0.50 },  // magenta
+  { at: [ 148,  -30], r: 74, colour: [0.10, 0.72, 1.00], delay: 0.42 },  // cyan
+  { at: [-158,   12], r: 60, colour: [1.00, 0.80, 0.14], delay: 0.68 },  // golden yellow
+  { at: [ -98,   82], r: 66, colour: [0.14, 1.00, 0.42], delay: 0.55 },  // green
+  { at: [  14,   66], r: 72, colour: [1.00, 0.26, 0.58], delay: 0.38 },  // pink-magenta
+  { at: [  36,  142], r: 54, colour: [0.66, 0.34, 1.00], delay: 0.90 },  // violet
+  { at: [ 132,   92], r: 56, colour: [1.00, 0.54, 0.12], delay: 0.75 },  // orange
+  { at: [ -34,   10], r: 40, colour: [0.75, 0.92, 1.00], delay: 1.00 },  // near-white
+];
+for (const shell of satellites) {
+  shell.life = rr(3.0, 3.7);
+  shell.points = [];
+  for (let i = 0; i < 480; i++) {
+    const d = sphereDir();
+    const surface = rng() < 0.72;
+    const hot = rng() < 0.13;                       // white-hot cores
+    shell.points.push({
+      dx: d[0], dy: d[1],
+      r: surface ? rr(0.84, 1.0) : sqrt(rng()) * 0.84,
+      bright: rr(0.75, 1.35),
+      colour: hot ? mix3(shell.colour, [1, 1, 1], 0.78) : shell.colour,
+      hot, phase: rng() * 2 * pi, freq: rr(6, 13),
+    });
+  }
+  /* Cores paint last so they stay bright inside the saturated ball. */
+  shell.points.sort((a, b) => a.hot - b.hot);
+}
+
+/* Willow: long-lived branches. Ones thrown upwards hang in the air and
+   become the curtain at t=14; ones thrown down burn out early, which is
+   why the curtain ends up dome-shaped with embers underneath. */
+const willow = [];
+for (let i = 0; i < 1200; i++) {
+  const d = sphereDir();
+  willow.push({
+    dx: d[0], dy: d[1], dz: d[2],
+    speed: rr(215, 268) * (rng() < 0.18 ? rr(0.72, 0.88) : 1),
+    fallK: rr(0.82, 1.18),
+    sway: rr(-7, 7),
+    bright: rr(0.7, 1.2),
+    colour: mix3(AMBER, WHITE_GOLD, Math.pow(rng(), 0.75)),
+    phase: rng() * 2 * pi, freq: rr(4, 9),
+    life: 9.2 - d[1] * 3.4 + rng() * 3.6,
+    star: rng() < 0.18,
+    i,   // for the quality ladder's particle stride
+  });
+}
+/* Per-branch constants the cascade would otherwise rebuild every frame. */
+for (const b of willow) {
+  b.vx = b.dx * b.speed; b.vy = b.dy * b.speed;
+  b.headColour = mix3(b.colour, [1, 0.97, 0.9], 0.45);
+}
+
+/* Embers: detached white stars drifting down below the curtain. */
+const embers = [];
+for (let i = 0; i < 170; i++) {
+  embers.push({
+    x: 540 + (rng() * 2 - 1) * 445, y: rr(600, 800),
+    start: rr(4.2, 8.6), fall: rr(24, 52), sway: rr(-14, 14),
+    life: rr(5, 8.5), phase: rng() * 2 * pi, freq: rr(3, 7),
+    size: rr(18, 36),
+  });
+}
+
+/* Stars, skyline, water sparkle, fuse sparks — the quiet supporting cast. */
+const stars = [];
+for (let i = 0; i < 280; i++)
+  stars.push({ x: rng() * W, y: Math.pow(rng(), 1.15) * 1000, b: rr(0.10, 0.42), phase: rng() * 2 * pi });
+
+const lamps = [];
+for (let x = 14; x < W; x += 36) lamps.push({ x: x + rr(-3, 3), phase: rng() * 2 * pi });
+
+const waterCells = [];
+for (let row = DECK / CELL + 1; row < ROWS; row++) {
+  for (let col = 0; col < COLS; col++) {
+    const depth = (row * CELL - DECK) / (H - DECK);
+    if (rng() > 0.92 - depth * 0.25) continue;
+    const warm = rng() < 0.58;
+    waterCells.push({
+      col, row, depth,
+      colour: warm ? mix3([0.85, 0.62, 0.32], LAMP, rng()) : mix3([0.45, 0.58, 0.85], [0.75, 0.85, 1], rng()),
+      base: rr(0.20, 0.80) * (1 - depth * 0.45),
+      phase: rng() * 2 * pi, freq: rr(2.5, 7),
+      k: (row * COLS + col) * 3,
+    });
+  }
+}
+
+const fuseSparks = [];
+for (let i = 0; i < 520; i++) {
+  fuseSparks.push({
+    te: rng() * BREAK, vx: rr(-26, 26), vy: rr(-6, 46),
+    bright: rr(0.5, 1.3), phase: rng() * 2 * pi,
+    colour: mix3(AMBER, WHITE_GOLD, rng()),
+  });
+}
+
+/* The static city: skyline windows, pylons, fan cables, deck. Splatted
+   once into its own grid, then copied into every frame. */
+const cityGrid = new Float32Array(COLS * ROWS * 3);
+function splatGrid(grid, x, y, colour, b) {
+  const col = (x / CELL) | 0, row = (y / CELL) | 0;
+  if (col < 0 || col >= COLS || row < 0 || row >= ROWS || b <= 0) return;
+  const k = (row * COLS + col) * 3;
+  grid[k] += colour[0] * b; grid[k + 1] += colour[1] * b; grid[k + 2] += colour[2] * b;
+}
+(function buildCity() {
+  /* Skyline silhouettes behind the deck, known only by their lit windows. */
+  let x = -10;
+  while (x < W + 10) {
+    const bw = rr(26, 74), bh = rr(26, 96) * (rng() < 0.14 ? 1.7 : 1);
+    for (let wy = DECK - bh + 8; wy < DECK - 6; wy += 11)
+      for (let wx = x + 6; wx < x + bw - 4; wx += 10)
+        if (rng() < 0.42)
+          splatGrid(cityGrid, wx, wy, rng() < 0.72 ? LAMP : [0.7, 0.82, 1], rr(0.16, 0.65));
+    if (bh > 105) splatGrid(cityGrid, x + bw / 2, DECK - bh - 6, BEACON, 0.9);
+    x += bw + rr(2, 14);
+  }
+  /* Fan cables: dotted pale steel-blue lines from each pylon to the deck. */
+  for (const px of PYLONS) {
+    for (let i = 1; i <= 9; i++) {
+      for (const side of [-1, 1]) {
+        const anchorX = px + side * i * 39;
+        if (anchorX < 4 || anchorX > W - 4) continue;
+        const topY = PYLON_TOP + 6 + (9 - i) * 4;
+        const steps = Math.ceil(Math.hypot(anchorX - px, DECK - topY) / 7);
+        for (let s = 0; s <= steps; s++) {
+          const k = s / steps;
+          splatGrid(cityGrid, px + (anchorX - px) * k, topY + (DECK - 4 - topY) * k, STEEL, 0.32);
+        }
+      }
+    }
+    /* Pylon: a slim tapering column, brighter than its cables. */
+    for (let y = PYLON_TOP; y <= DECK + 6; y += 6) {
+      const half = 3 + (y - PYLON_TOP) / (DECK - PYLON_TOP) * 6;
+      for (let dx = -half; dx <= half; dx += 6)
+        splatGrid(cityGrid, px + dx, y, STEEL, dx === 0 ? 0.95 : 0.5);
+    }
+  }
+  /* Deck: a bright dotted line of traffic and lamps, with a dimmer rail. */
+  for (let dx = 0; dx < W; dx += 5) {
+    splatGrid(cityGrid, dx, DECK - 3, [0.85, 0.82, 0.78], 0.30 + 0.22 * rng());
+    splatGrid(cityGrid, dx, DECK + 7, STEEL, 0.10);
+    if (rng() < 0.10) splatGrid(cityGrid, dx, DECK - 13, rng() < 0.5 ? [1, 0.9, 0.7] : BEACON, 0.45);
+  }
+})();
+
+/* ------------------------- the reel's helpers ------------------------- */
+
+/* The rocket's path: centre of the deck up to CENTER, easing out as it
+   climbs, with the slight wobble a real shell has. */
+function ascent(center, brk) {
+  return function (t) {
+    const p = clamp(t / brk, 0, 1);
+    const climb = 1 - Math.pow(1 - p, 1.35);
+    return [
+      center[0] + sin(t * 2.6) * 5 * (1 - p) + sin(t * 7.1) * 1.6,
+      (DECK - 8) + (center[1] - (DECK - 8)) * climb,
+    ];
+  };
+}
+function flame(p) { return 0.75 + 0.45 * p; }
+
+/* Falling under drag: slow at first, settling towards a steady drift. */
+function gravity(age, drag) {
+  return 38 * (age - (1 - exp(-drag * age)) / drag);
+}
+
+/* Shell radius from the reel's own spread. Two terms, because the break
+   is violent for half a second and then the sphere just keeps swelling
+   gently — about 300px by age 0.6 in the streaks, near 470 by t=8. */
+function shellRadius(spread) {
+  return 185 * (1 - exp(-spread * 2.2)) + 305 * (1 - exp(-spread * 0.55));
+}
+const spreadAt = age => age * (1 - .27 * exp(-age));
+
+/* Constants that only look frame-dependent: where each crackle pops
+   inside the shell, and where each fuse spark left the rocket. */
+for (const c of crackle) c.R = shellRadius(spreadAt(c.start)) * c.reach;
+{
+  const path = ascent(CENTER, BREAK);
+  for (const s of fuseSparks) { const p = path(s.te); s.ex = p[0]; s.ey = p[1]; }
+}
+
+/* ========================= keeping it smooth ==========================
+   The burst is the peak: shell, satellites and willow all alive at
+   once, most of the grid lit, bloom on top. On a phone that's what
+   used to stutter, and the phone wasn't the problem — the page was
+   doing far more work than the picture needed:
+
+   - no ctx.filter blur anywhere. Bloom comes from a downscale
+     pyramid, so the upscale itself is the blur (expose());
+   - trail maths that depends only on age is worked out once per
+     frame into a small table, not once per spark per ghost;
+   - every buffer is reused, and the hot loops allocate nothing —
+     no arrays, no colour triples, no gradients (the star sparkles
+     were already cached sprites, and still are);
+   - glyphs live in one texture atlas, so a frame's ten thousand
+     glyphs are blits from a single texture, and colours quantise
+     to 12 steps a channel, which bounds the atlas by construction;
+   - playback is capped at the reel's own 60fps, so a 120Hz phone
+     isn't asked to render the whole scene 120 times a second.
+
+   On top of that there's a quality ladder for hardware that still
+   can't hold the frame: fewer trail ghosts first, then a particle
+   stride, then bloom off, then a smaller canvas. Playback measures
+   its own frame time and walks the ladder; a frozen frame (?t=,
+   keys 1-8) always renders at full quality, so the moments you
+   stop to look at never change.                                      */
+const QUALITY_LEVELS = [
+  /* chrys/willow: trail ghosts   stride: keep `keep` of every `mod`
+     floor: dimmest cell worth a glyph   res: canvas scale         */
+  { chrys: 12, willow: 19, mod: 1, keep: 1, bloom: true,  res: 1,    floor: 0.045 },
+  { chrys:  8, willow: 13, mod: 1, keep: 1, bloom: true,  res: 1,    floor: 0.050 },
+  { chrys:  7, willow: 11, mod: 4, keep: 3, bloom: true,  res: 1,    floor: 0.065 },
+  { chrys:  6, willow:  9, mod: 8, keep: 5, bloom: false, res: 1,    floor: 0.080 },
+  { chrys:  6, willow:  9, mod: 8, keep: 5, bloom: false, res: 0.72, floor: 0.080 },
+];
+/* Phones and tablets start one step down — trail ghosts only, which
+   the brightness compensation in the trail tables covers — and the
+   ladder steps back up if the headroom is really there. */
+const TOUCH = matchMedia("(pointer: coarse)").matches || Math.min(innerWidth, innerHeight) < 700;
+const QUALITY = { level: TOUCH ? 1 : 0 };
+let quality = QUALITY_LEVELS[QUALITY.level];
+let onQualityChange = null;   // set once the canvases exist
+function setQualityLevel(n) {
+  n = clamp(n, 0, QUALITY_LEVELS.length - 1);
+  if (n === QUALITY.level) return;
+  QUALITY.level = n;
+  quality = QUALITY_LEVELS[n];
+  if (onQualityChange) onQualityChange();
+}
+const strided = i => quality.mod > 1 && (i % quality.mod) >= quality.keep;
+
+/* x^p for x in [0,1], as tables. Math.pow was being called a few
+   hundred thousand times a frame for dashes and twinkles. */
+function powTable(p) {
+  const a = new Float32Array(257);
+  for (let i = 0; i <= 256; i++) a[i] = Math.pow(i / 256, p);
+  return a;
+}
+const POW16 = powTable(1.6), POW18 = powTable(1.8), POW22 = powTable(2.2),
+      POW25 = powTable(2.5), POW3 = powTable(3), POW4 = powTable(4), POW5 = powTable(5);
+const pow01 = (table, x) => table[x <= 0 ? 0 : x >= 1 ? 256 : (x * 256) | 0];
+
+/* expose()'s tone mapping, tabulated by cell brightness (steps of
+   1/256 up to 8): which glyph, how far to scale the colour, and how
+   much white the hottest cells take. */
+const TONE_GLYPH = new Uint8Array(2049);
+const TONE_SCALE = new Float32Array(2049), TONE_WHITE = new Float32Array(2049);
+for (let i = 0; i <= 2048; i++) {
+  const m = i / 256, tone = 1 - exp(-m * 1.15);
+  TONE_GLYPH[i] = Math.min(RAMP.length - 1, 1 + Math.floor(Math.pow(tone, 1.45) * (RAMP.length - 1)));
+  TONE_SCALE[i] = m ? (0.34 + 0.86 * tone) / m : 0;
+  TONE_WHITE[i] = m > 1.7 ? Math.min(0.5, (m - 1.7) * 0.16) : 0;
+}
+
+/* The frame buffers, allocated once. The grid used to be a fresh
+   60k-float array every frame, plus a .slice() of it for the
+   reflection — easy garbage-collector pauses right at the burst. */
+const frameGrid = new Float32Array(COLS * ROWS * 3);
+const reflectSrc = new Float32Array(COLS * ROWS * 3);
+const sparkleList = [];                 // flat: x, y, size, alpha, sprite, ...
+const trailR = new Float32Array(24), trailY = new Float32Array(24),
+      trailK = new Float32Array(24), trailFade = new Float32Array(24),
+      trailA = new Float32Array(24);
+
+/* Reflection geometry is fixed — only the shimmer moves. Per row:
+   where it lands in the water and how strongly; per cell, its
+   sparkle phase (the column term folds in here too). */
+const REFLECT_ROWS = [];
+const reflectPhase = new Float32Array(COLS * (DECK / CELL));
+for (let row = 0; row < DECK / CELL; row++) {
+  const y = row * CELL + CELL / 2;
+  const ty = DECK + (DECK - y) * 0.205;
+  const depth = (ty - DECK) / (H - DECK);
+  REFLECT_ROWS.push({
+    row, ty, targetRow: (ty / CELL) | 0, ok: ty < H,
+    amp: 0.34 * (1 - depth * 0.55),
+    shimmerAmp: 4 + depth * 14, yPhase: y * 0.09,
+  });
+  for (let col = 0; col < COLS; col++)
+    reflectPhase[row * COLS + col] = ((row * 127.1 + col * 311.7) % (2 * pi)) + col * 0.35;
+}
+const colWobble = new Float32Array(COLS);
+
+/* ---------------------------- glyph atlas ----------------------------- */
+/* One canvas holding every glyph/colour combination in use, in 24px
+   slots. The cache is a flat array indexed by glyph and quantised
+   colour (12 steps a channel), so it can't grow past 12*12^3 entries
+   and a lookup is one array read instead of a string key and a Map.
+   New combinations still appear when the satellites bloom, which is
+   why playback pre-warms the atlas before the clock starts. */
+const ATLAS_SLOT = 24, ATLAS_COLS = 85, ATLAS_ROWS = 64, COLOUR_STEPS = 12;
+const glyphAtlas = document.createElement("canvas");
+glyphAtlas.width = ATLAS_COLS * ATLAS_SLOT;
+glyphAtlas.height = ATLAS_ROWS * ATLAS_SLOT;
+const atx = glyphAtlas.getContext("2d");
+atx.font = "700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace";
+atx.textAlign = "center";
+atx.textBaseline = "middle";
+const spriteCache = new Int32Array(RAMP.length * COLOUR_STEPS ** 3).fill(-1);
+let atlasSlots = 0;
+function glyphSlot(gi, r, g, b) {
+  const key = ((gi * COLOUR_STEPS + r) * COLOUR_STEPS + g) * COLOUR_STEPS + b;
+  let slot = spriteCache[key];
+  if (slot >= 0) return slot;
+  if (atlasSlots >= ATLAS_COLS * ATLAS_ROWS) {   // bounded: start the atlas over
+    spriteCache.fill(-1); atlasSlots = 0;
+    atx.clearRect(0, 0, glyphAtlas.width, glyphAtlas.height);
+  }
+  slot = atlasSlots++;
+  spriteCache[key] = slot;
+  const step = 255 / (COLOUR_STEPS - 1);
+  atx.fillStyle = "rgb(" + Math.round(r * step) + "," + Math.round(g * step) + "," + Math.round(b * step) + ")";
+  atx.fillText(RAMP[gi],
+    (slot % ATLAS_COLS) * ATLAS_SLOT + ATLAS_SLOT / 2,
+    ((slot / ATLAS_COLS) | 0) * ATLAS_SLOT + ATLAS_SLOT / 2 + 1);
+  return slot;
+}
+const quantise = v => v <= 0 ? 0 : v >= 1 ? COLOUR_STEPS - 1 : (v * (COLOUR_STEPS - 1) + 0.5) | 0;
+/* While this is set, expose() only fills the atlas and draws nothing. */
+let warming = false;
+
+/* Four-point star sparkles (and the eight-point break flash), drawn once
+   as soft sprites and laid over the glyphs where a spark catches fire. */
+function starSprite(rgb, points) {
+  const S = 160, c = document.createElement("canvas");
+  c.width = c.height = S;
+  const ctx = c.getContext("2d"), m = S / 2;
+  const glow = ctx.createRadialGradient(m, m, 0, m, m, m);
+  glow.addColorStop(0, "rgba(" + rgb + ",0.95)");
+  glow.addColorStop(0.16, "rgba(" + rgb + ",0.42)");
+  glow.addColorStop(0.45, "rgba(" + rgb + ",0.10)");
+  glow.addColorStop(1, "rgba(" + rgb + ",0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, S, S);
+  for (let i = 0; i < points; i++) {
+    const th = (i / points) * 2 * pi + (points === 4 ? pi / 2 : 0);
+    const len = m * (points === 8 && i % 2 ? 0.62 : 0.98);
+    const dx = cos(th), dy = sin(th), px = -dy, py = dx, wdt = 2.6;
+    const grad = ctx.createLinearGradient(m, m, m + dx * len, m + dy * len);
+    grad.addColorStop(0, "rgba(255,255,255,0.98)");
+    grad.addColorStop(0.35, "rgba(" + rgb + ",0.75)");
+    grad.addColorStop(1, "rgba(" + rgb + ",0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(m + px * wdt, m + py * wdt);
+    ctx.lineTo(m + dx * len, m + dy * len);
+    ctx.lineTo(m - px * wdt, m - py * wdt);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const core = ctx.createRadialGradient(m, m, 0, m, m, 9);
+  core.addColorStop(0, "rgba(255,255,255,1)");
+  core.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = core;
+  ctx.fillRect(0, 0, S, S);
+  return c;
+}
+const STAR_WHITE = starSprite("255,248,232", 4);
+const STAR_GOLD  = starSprite("255,205,120", 4);
+const FLASH_STAR = starSprite("255,232,190", 8);
+const starFor = colour => starSprite(colour.map(v => Math.round(clamp(v, 0, 1) * 255)).join(","), 4);
+for (const s of satellites) s.star = starFor(s.colour);
+
+const STARLIGHT = [0.82, 0.88, 1], HOT_CORE = [1, 0.97, 0.9], FLASH_CORE = [1, 0.94, 0.82];
+
+/* ================================ NightSky ============================ */
+class NightSky {
+  constructor(t) {
+    this.t = t;
+    this.grid = frameGrid;      // HDR: values run past 1. city_lights() overwrites it
+    this.sparkles = sparkleList;
+    this.sparkles.length = 0;   // star sprites for expose()
+    this.cascadeAge = -1;       // the willow's trail table, built on first branch
+  }
+
+  add(x, y, colour, b) {
+    if (b <= 0) return;
+    const col = (x / CELL) | 0, row = (y / CELL) | 0;
+    if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return;
+    const k = (row * COLS + col) * 3, grid = this.grid;
+    grid[k] += colour[0] * b; grid[k + 1] += colour[1] * b; grid[k + 2] += colour[2] * b;
+  }
+
+  /* Paint rather than add: coloured light takes the cell over instead of
+     washing out to white on top of the gold underneath. This is what
+     keeps the satellites saturated. */
+  paint(x, y, colour, b) {
+    const col = (x / CELL) | 0, row = (y / CELL) | 0;
+    if (col < 0 || col >= COLS || row < 0 || row >= ROWS || b <= 0) return;
+    const k = (row * COLS + col) * 3, a = 0.86;
+    this.grid[k]     = this.grid[k]     * (1 - a) + colour[0] * b * a;
+    this.grid[k + 1] = this.grid[k + 1] * (1 - a) + colour[1] * b * a;
+    this.grid[k + 2] = this.grid[k + 2] * (1 - a) + colour[2] * b * a;
+  }
+
+  star(x, y, size, alpha, sprite) {
+    if (alpha > 0.02) this.sparkles.push(x, y, size, clamp(alpha, 0, 1), sprite || STAR_WHITE);
+  }
+
+  city_lights() {
+    this.grid.set(cityGrid);
+    const t = this.t;
+    for (const s of stars)
+      this.add(s.x, s.y, STARLIGHT, s.b * (0.7 + 0.3 * sin(t * 1.7 + s.phase)));
+    for (const l of lamps) {
+      const b = 1.15 + 0.25 * sin(t * 3 + l.phase);
+      this.add(l.x, DECK - 16, LAMP, b);
+      this.star(l.x, DECK - 16, 26, 0.35 + 0.12 * sin(t * 3 + l.phase), STAR_GOLD);
+    }
+    for (const px of PYLONS) {
+      const pulse = 0.7 + 0.7 * pow01(POW3, 0.5 + 0.5 * sin(t * 2.2 + px));
+      this.add(px, PYLON_TOP - 8, BEACON, 1.6 * pulse);
+      this.star(px, PYLON_TOP - 8, 30, 0.45 * pulse, STAR_GOLD);
+    }
+    /* The water's own dense twinkle, before the reflection lands on it. */
+    for (const c of waterCells) {
+      const tw = pow01(POW22, 0.5 + 0.5 * sin(t * c.freq + c.phase));
+      const k = c.k, b = c.base * (0.25 + 1.5 * tw);
+      this.grid[k] += c.colour[0] * b;
+      this.grid[k + 1] += c.colour[1] * b;
+      this.grid[k + 2] += c.colour[2] * b;
+    }
+  }
+
+  fuse(path, t, heat, chars) {
+    const [hx, hy] = path(t);
+    /* Shed sparks: each one left the rocket at its own moment and has
+       been drifting and cooling ever since. */
+    for (const s of fuseSparks) {
+      const dt = t - s.te;
+      if (dt < 0 || dt > 1.15) continue;
+      const flicker = 0.55 + 0.45 * sin(t * 26 + s.phase);
+      this.add(s.ex + s.vx * dt + sin(dt * 9 + s.phase) * 3,
+               s.ey + s.vy * dt + 55 * dt * dt,
+               s.colour, s.bright * exp(-dt * 3.2) * flicker * heat);
+    }
+    /* The burning streak right under the head — "|!:..+'" in spirit: a
+       bright core that frays into dimmer, wider glyphs as it cools. */
+    for (let i = 0; i < 30; i++) {
+      const k = i / 30, y = hy + i * 3.4;
+      const wob = sin(t * 18 - i * 1.3) * (1 + k * 5);
+      this.add(hx + wob * 0.3, y, WHITE_GOLD, (1 - k) * 2.4 * heat * (0.8 + 0.2 * sin(t * 31 - i)));
+      if (i > 4) this.add(hx + wob, y + 3, AMBER, (1 - k) * 0.9 * heat);
+    }
+    this.add(hx, hy, HOT_CORE, 3.2 * heat);
+    this.star(hx, hy, 74 + 16 * sin(t * 13), 0.9, STAR_GOLD);
+  }
+
+  flash(center, age) {
+    if (age > 0.85) return;
+    const b = exp(-age * 7.5);
+    /* A hot core of glyphs, so the bloom has something real to bloom. */
+    const R = 16 + age * 110;
+    for (let y = -R; y <= R; y += CELL)
+      for (let x = -R; x <= R; x += CELL) {
+        const d = sqrt(x * x + y * y) / R;
+        if (d < 1) this.add(center[0] + x, center[1] + y, FLASH_CORE, (1 - d) * (1 - d) * 2.4 * b);
+      }
+    this.star(center[0], center[1], 360 + age * 500, Math.min(1, b * 1.6), FLASH_STAR);
+  }
+
+  chrysanthemum(center, spread) {
+    const age = this.t - BREAK;
+    const droop = gravity(age, 0.29) * 0.45;
+    const whole = 1 - smooth(3.7, 6.2, age) * 0.96;   // the shell yields to the willow
+    if (whole <= 0.02) return;
+
+    /* The trail table: where the shell's rim was a few moments ago,
+       which is the same for every spark — only `reach` differs. This
+       used to be three exp() calls and a pow() per spark per ghost,
+       about twenty thousand times a frame at the burst. Fewer ghosts
+       (the quality ladder) keep the trail's full length and take a
+       little brightness back, so the streaks thin rather than dim. */
+    const ghosts = quality.chrys;
+    const comp = Math.pow(12 / ghosts, 0.65);
+    for (let j = 1; j <= ghosts; j++) {
+      const k = j * 12 / ghosts, a = age - k * 0.075;
+      trailK[j] = k;
+      trailR[j] = a <= 0 ? -1 : shellRadius(spreadAt(a));
+      trailY[j] = gravity(a, 0.29) * 0.45;
+      trailFade[j] = Math.pow(1 - k / 13.5, 1.2) * 1.05 * comp;
+    }
+    const headR = shellRadius(spread);
+    const dashT = age * 8, starIn = smooth(0.25, 0.9, age);
+
+    for (let i = 0; i < shellSparks.length; i++) {
+      if (strided(i)) continue;
+      const p = shellSparks[i];
+      if (age > p.life) continue;
+      const lifeFade = 1 - smooth(p.life - 1.6, p.life, age);
+      const twinkle = 0.78 + 0.22 * sin(this.t * p.freq + p.phase);
+      const head = p.bright * lifeFade * whole * twinkle;
+      /* Dashed radial trail: the spark where it was a few moments ago,
+         which is why the streaks curve as the shell starts to droop. */
+      for (let j = ghosts; j >= 1; j--) {
+        if (trailR[j] < 0) continue;
+        const R = trailR[j] * p.reach;
+        const dash = 0.22 + 0.78 * pow01(POW18, 0.5 + 0.5 * sin(p.phase + trailK[j] * 2.9 - dashT));
+        this.add(center[0] + p.dx * R,
+                 center[1] + p.dy * R + trailY[j],
+                 p.trail, head * trailFade[j] * dash);
+      }
+      const R = headR * p.reach;
+      const x = center[0] + p.dx * R, y = center[1] + p.dy * R + droop;
+      this.add(x, y, p.colour, head * 2.1);
+      if (p.star) {
+        const tw = pow01(POW4, 0.5 + 0.5 * sin(this.t * 2.4 + p.phase * 3));
+        this.star(x, y, 46 + 34 * tw, tw * lifeFade * whole * starIn);
+      }
+    }
+
+    /* Crackle pops scattered through the sphere. */
+    for (let i = 0; i < crackle.length; i++) {
+      if (strided(i)) continue;
+      const c = crackle[i];
+      const dt = age - c.start;
+      if (dt < 0 || dt > c.life) continue;
+      const cx = center[0] + c.dx * c.R;
+      const cy = center[1] + c.dy * c.R + droop;
+      const grow = c.size * (1 - exp(-dt * 5));
+      const fade = (1 - dt / c.life) * whole, sink = 14 * dt * dt;
+      for (const s of c.sparks) {
+        const flicker = 0.6 + 0.4 * sin(this.t * 14 + s[3]);
+        for (let k = 0; k < 3; k++) {
+          const g = grow * s[2] * (1 - k * 0.28);
+          this.add(cx + s[0] * g, cy + s[1] * g + sink, c.colour,
+                   fade * (1.25 - k * 0.38) * flicker);
+        }
+      }
+      if (c.star) this.star(cx, cy, 52, fade * pow01(POW3, 0.5 + 0.5 * sin(this.t * 5 + c.start * 7)));
+    }
+  }
+
+  bloom(shell, dt) {
+    if (dt < 0) return;
+    const age = this.t - BREAK;
+    /* In fast, out slowly — the colours should melt away into the gold
+       rather than switch off. */
+    const env = smooth(0, 0.22, dt) * (1 - smooth(shell.life - 1.5, shell.life, dt));
+    if (env <= 0.01) return;
+    const drift = 0.42 + 0.58 * (1 - exp(-age * 1.05));
+    const cx = CENTER[0] + shell.at[0] * drift;
+    const cy = CENTER[1] + shell.at[1] * drift + gravity(age, 0.29) * 0.38;
+    const R = shell.r * 1.22 * (1 - exp(-dt * 2.0)) * (1 + dt * 0.05);
+
+    /* A soft coloured halo under the ball, so it glows from within. */
+    const haloR2 = (R * 1.12) * (R * 1.12);
+    for (let y = -R; y <= R; y += CELL)
+      for (let x = -R; x <= R; x += CELL) {
+        const d2 = (x * x + y * y) / haloR2;
+        if (d2 < 1) this.paint(cx + x, cy + y, shell.colour, (1 - d2) * 0.26 * env);
+      }
+
+    /* Points are sorted with the white-hot cores last, so the stride
+       thins the ball evenly and keeps its cores in proportion. */
+    const sink = 6 * dt * dt;
+    for (let i = 0; i < shell.points.length; i++) {
+      if (strided(i)) continue;
+      const p = shell.points[i];
+      const tw = 0.72 + 0.28 * sin(this.t * p.freq + p.phase);
+      const b = p.bright * env * tw * 2.0;
+      const pr = p.r * R;
+      const x = cx + p.dx * pr, y = cy + p.dy * pr + sink * p.r;
+      /* A short ghost towards the ball's centre gives each spark a
+         little motion, then the head itself. */
+      this.paint(cx + p.dx * pr * 0.90, cy + p.dy * pr * 0.90, p.colour, b * 0.45);
+      this.paint(x, y, p.colour, b);
+    }
+    const tw = pow01(POW3, 0.5 + 0.5 * sin(this.t * 2.1 + shell.delay * 9));
+    this.star(cx, cy, R * 1.5, 0.30 * env + 0.35 * tw * env, shell.star);
+  }
+
+  cascade(branch, age, fall) {
+    if (strided(branch.i)) return;
+    const appear = smooth(2.3, 4.3, age);
+    if (appear <= 0.01) return;
+    const whole = appear * (1 - smooth(branch.life - 2.2, branch.life, age));
+    if (whole <= 0.01) return;
+    const twinkle = 0.82 + 0.18 * sin(this.t * branch.freq + branch.phase);
+    const head = branch.bright * whole * twinkle;
+
+    /* The willow's trail table, built by the first branch of the
+       frame and shared by the other 1,199. How far drag has let a
+       branch travel, and how far it has fallen, depend only on how
+       long ago you're asking about — a branch's own velocity and
+       fall rate scale the table. This loop used to build a position
+       closure and a fresh [x, y] array for every ghost of every
+       branch, which is most of what the garbage collector was
+       choking on during the curtain. */
+    const ghosts = quality.willow;
+    if (this.cascadeAge !== age) {
+      this.cascadeAge = age;
+      const comp = Math.pow(19 / ghosts, 0.65);
+      for (let j = 1; j <= ghosts; j++) {
+        const k = j * 19 / ghosts, a = age - k * 0.09;
+        trailK[j] = k;
+        trailA[j] = a;
+        trailR[j] = a <= 0.05 ? -1 : (1 - exp(-0.55 * a)) / 0.55;
+        trailY[j] = gravity(a, 0.29);
+        trailFade[j] = Math.pow(1 - k / 21, 1.1) * 1.05 * comp;
+      }
+      this.cascadeHead = (1 - exp(-0.55 * age)) / 0.55;
+    }
+    const dashT = age * 6.5;
+    /* The long dashed trail — where the branch has been over the last
+       second and a half. Early on that's a radial streak; once gravity
+       wins, it straightens into the willow's vertical curtain. */
+    for (let j = ghosts; j >= 1; j--) {
+      const reach = trailR[j];
+      if (reach < 0) continue;
+      const dash = 0.52 + 0.48 * pow01(POW16, 0.5 + 0.5 * sin(branch.phase + trailK[j] * 2.2 - dashT));
+      this.add(CENTER[0] + branch.vx * reach + branch.sway * sin(trailA[j] * 0.7 + branch.phase),
+               CENTER[1] + branch.vy * reach + trailY[j] * branch.fallK,
+               branch.colour, head * trailFade[j] * dash);
+    }
+    const x = CENTER[0] + branch.vx * this.cascadeHead + branch.sway * sin(age * 0.7 + branch.phase);
+    const y = CENTER[1] + branch.vy * this.cascadeHead + fall * branch.fallK;
+    this.add(x, y, branch.headColour, head * 1.9);
+    if (branch.star) {
+      const tw = pow01(POW5, 0.5 + 0.5 * sin(this.t * 2.8 + branch.phase * 4));
+      this.star(x, y, 38 + 30 * tw, tw * whole * 0.9);
+    }
+  }
+
+  embers() {
+    const age = this.t - BREAK;
+    if (age < 0) return;
+    for (const e of embers) {
+      const dt = age - e.start;
+      if (dt < 0 || dt > e.life) continue;
+      const fade = smooth(0, 0.6, dt) * (1 - smooth(e.life - 2, e.life, dt));
+      const x = e.x + e.sway * sin(dt * 0.6 + e.phase);
+      const y = e.y + e.fall * dt;
+      if (y > DECK - 14) continue;
+      const tw = pow01(POW25, 0.5 + 0.5 * sin(this.t * e.freq + e.phase));
+      this.add(x, y, WHITE_GOLD, (0.4 + 1.3 * tw) * fade);
+      this.star(x, y, e.size * (0.7 + 0.6 * tw), tw * fade);
+    }
+  }
+
+  reflect(wave) {
+    /* Mirror everything above the waterline into the water, squashed
+       flat, smeared sideways and broken up into sparkle. The bright
+       patch under the firework isn't faked — it's the shell itself. */
+    const src = reflectSrc, grid = this.grid, t = this.t;
+    src.set(grid);
+    for (let col = 0; col < COLS; col++) colWobble[col] = sin(col * 0.7 + t * 3) * 4;
+    const sparkleT = t * 6.5;
+    for (const R of REFLECT_ROWS) {
+      if (!R.ok) continue;
+      const shimmer = wave * 5 + sin(R.yPhase + t * 2.4) * R.shimmerAmp;
+      const rowBase = R.row * COLS, targetBase = R.targetRow * COLS * 3;
+      for (let col = 0; col < COLS; col++) {
+        const k = (rowBase + col) * 3;
+        const r = src[k], g = src[k + 1], b = src[k + 2];
+        const m = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        if (m < 0.09) continue;
+        const s = 0.5 + 0.5 * sin(reflectPhase[rowBase + col] + sparkleT);
+        const amp = (m < 1.6 ? m : 1.6) * R.amp * (0.30 + 0.70 * s * s) / m;
+        const cr = r * amp, cg = g * amp, cb = b * amp;
+        /* Smeared one cell either side. Writing the three cells
+           directly is what the old three add() calls did, minus a
+           fresh colour array per lit cell per frame. */
+        const tc = ((col * CELL + shimmer + colWobble[col]) / CELL) | 0;
+        for (let o = -1; o <= 1; o++) {
+          const c = tc + o;
+          if (c < 0 || c >= COLS) continue;
+          const w = o === 0 ? 1 : 0.38, kk = targetBase + c * 3;
+          grid[kk] += cr * w; grid[kk + 1] += cg * w; grid[kk + 2] += cb * w;
+        }
+      }
+    }
+  }
+
+  expose() {
+    /* HDR grid -> glyphs. Brightness chooses the character from the
+       ramp, colour tints it; the very hottest cells go white. The
+       tone tables answer all of that, and every glyph comes out of
+       the one atlas, so the GPU isn't switching textures ten
+       thousand times to draw the burst. */
+    gtx.clearRect(0, 0, W, H);
+    const grid = this.grid, floor = quality.floor;
+    let k = 0;
+    for (let row = 0; row < ROWS; row++) {
+      const y = row * CELL - 8;
+      for (let col = 0; col < COLS; col++, k += 3) {
+        let r = grid[k], g = grid[k + 1], b = grid[k + 2];
+        const m = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        if (m < floor) continue;
+        const ti = m >= 8 ? 2048 : (m * 256) | 0;
+        const s = TONE_SCALE[ti];
+        r *= s; g *= s; b *= s;
+        const w = TONE_WHITE[ti];
+        if (w) { r += (1 - r) * w; g += (1 - g) * w; b += (1 - b) * w; }
+        const slot = glyphSlot(TONE_GLYPH[ti], quantise(r), quantise(g), quantise(b));
+        if (!warming) gtx.drawImage(glyphAtlas,
+          (slot % ATLAS_COLS) * ATLAS_SLOT, ((slot / ATLAS_COLS) | 0) * ATLAS_SLOT,
+          ATLAS_SLOT, ATLAS_SLOT, col * CELL - 8, y, ATLAS_SLOT, ATLAS_SLOT);
+      }
+    }
+    if (warming) return;
+
+    /* Bloom, without a blur filter. The old version ran
+       ctx.filter = "blur(46px)" and "blur(11px)" over the full
+       canvas every frame, and a 46px Gaussian at phone resolution
+       is exactly the kind of thing a mobile GPU stalls on — it was
+       probably the single biggest cause of the stutter. Here the
+       glyphs go down a pyramid instead (270px, then 81, then 18),
+       and drawing those tiny copies back up to full size with
+       smoothing on is the blur: same tight glow, same wide halo,
+       same alphas, for a few thousand pixels of work instead of a
+       million. Then the sharp glyphs on top, then the sparkles. */
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "lighter";
+    if (quality.bloom) {
+      btx.clearRect(0, 0, 270, 300);
+      btx.drawImage(glyphCanvas, 0, 0, 270, 300);
+      ttx.clearRect(0, 0, 81, 90);
+      ttx.drawImage(bloomCanvas, 0, 0, 81, 90);
+      wtx.clearRect(0, 0, 18, 20);
+      wtx.drawImage(tightCanvas, 0, 0, 18, 20);
+      ctx.globalAlpha = 0.62;
+      ctx.drawImage(wideCanvas, 0, 0, W, H);
+      ctx.globalAlpha = 0.92;
+      ctx.drawImage(tightCanvas, 0, 0, W, H);
+    } else {
+      /* Bloom's off at this step of the ladder, so the glyphs go
+         down once extra at low alpha — the scene keeps its
+         brightness even though it loses the halo. */
+      ctx.globalAlpha = 0.38;
+      ctx.drawImage(glyphCanvas, 0, 0, W, H);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.drawImage(glyphCanvas, 0, 0, W, H);
+
+    ctx.globalCompositeOperation = "lighter";
+    const sp = this.sparkles;
+    for (let i = 0; i < sp.length; i += 5) {
+      ctx.globalAlpha = sp[i + 3];
+      const size = sp[i + 2];
+      ctx.drawImage(sp[i + 4], sp[i] - size / 2, sp[i + 1] - size / 2, size, size);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+  }
+}
+
+/* ------------------------------ canvases ------------------------------ */
+const canvas = document.getElementById("sky");
+const ctx = canvas.getContext("2d");
+const glyphCanvas = document.createElement("canvas");
+const gtx = glyphCanvas.getContext("2d");
+/* The bloom pyramid. These sizes are the blur radii, in effect:
+   81px stretched back to 1080 is the tight glow, 18px is the halo. */
+function pyramid(w, h) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const x = c.getContext("2d");
+  x.imageSmoothingEnabled = true;
+  x.imageSmoothingQuality = "low";
+  return [c, x];
+}
+const [bloomCanvas, btx] = pyramid(270, 300);
+const [tightCanvas, ttx] = pyramid(81, 90);
+const [wideCanvas, wtx] = pyramid(18, 20);
+
+/* Internal resolution follows how big the canvas actually is on
+   screen, not the 1080 the scene is authored at. A phone was
+   rendering 1080x1200 to show it in about 400 CSS pixels — most of
+   those pixels never reached anyone's eyes, but the GPU still had
+   to blend every one of them. devicePixelRatio counts, up to 2,
+   and phones cap at 810 wide; the browser's own upscale covers the
+   rest, and ASCII glyphs don't mind. Frozen frames ask for the
+   full 1080, since nobody's in a hurry for a still. */
+let baseWidth = W;
+function applyResolution() {
+  const w = Math.round(baseWidth * quality.res);
+  if (canvas.width === w && glyphCanvas.width === w) return;
+  canvas.width = glyphCanvas.width = w;
+  canvas.height = glyphCanvas.height = Math.round(w * H / W);
+  const scale = w / W;
+  for (const x of [ctx, gtx]) {   // resizing a canvas resets its context
+    x.setTransform(scale, 0, 0, scale, 0, 0);
+    x.imageSmoothingEnabled = true;
+    x.imageSmoothingQuality = "low";
+  }
+}
+function fitCanvas(full) {
+  if (full) baseWidth = W;
+  else {
+    const css = canvas.clientWidth || W;
+    baseWidth = clamp(Math.round(css * Math.min(devicePixelRatio || 1, 2)), 480, TOUCH ? 810 : W);
+  }
+  applyResolution();
+}
+onQualityChange = applyResolution;
+fitCanvas(false);
+/* Playback installs this; a frozen frame would rather keep its
+   pixels than be resized out from under itself. */
+let onResize = null;
+addEventListener("resize", () => { if (onResize) onResize(); });
+
+/* The loop breathes: the frame dips through black at the end and
+   rises from it at the start, instead of cutting. */
+const loopDim = t => Math.max(smooth(17.1, 18, t), 1 - smooth(0, 0.7, t));
+function loopFade(t) {
+  const f = loopDim(t);
+  if (f <= 0.004) return;
+  ctx.globalAlpha = f; ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+}
+
+/* Distant shells: small bursts far off over the water, scheduled only
+   for the quiet moments (the climb and the long fade) so the sky is
+   never empty and the main burst stays clean. Own RNG, so the main
+   show's seeded sequence is untouched. */
+const distantShells = [];
+{
+  const r = Random(0x5EED), q = (lo, hi) => lo + r() * (hi - lo);
+  [0.8, 2.0, 12.8, 14.2, 15.4].forEach((t0, n) => distantShells.push({
+    t0, x: n % 2 ? q(790, 990) : q(90, 290), y: q(240, 500), R: q(58, 96), life: q(1.9, 2.5),
+    colour: n === 1 ? [0.62, 0.78, 1] : mix3(AMBER, WHITE_GOLD, q(0.2, 0.8)),
+    sparks: Array.from({ length: 44 }, () => { const th = r() * 2 * pi; return [cos(th), sin(th), q(0.7, 1.05)]; }),
+  }));
+}
+function distant(sky, t) {
+  for (const s of distantShells) {
+    const a = t - s.t0;
+    if (a < 0 || a > s.life) continue;
+    const fade = (1 - smooth(0.45 * s.life, s.life, a)) * smooth(0, 0.08, a);
+    if (fade <= 0.01) continue;
+    for (let j = 0; j < s.sparks.length; j++) {
+      if (strided(j)) continue;
+      const p = s.sparks[j];
+      for (let g = 0; g < 3; g++) {                    // the head and two ghosts behind it
+        const ag = Math.max(0, a - g * 0.05), e = (1 - exp(-3.6 * ag)) * s.R * p[2];
+        sky.add(s.x + p[0] * e, s.y + p[1] * e + 26 * ag * ag, s.colour, (g ? 0.5 / (g + 0.5) : 1) * 0.55 * fade);
+      }
+    }
+    sky.star(s.x, s.y, s.R * 0.9, 0.55 * (1 - smooth(0, 0.4, a)), STAR_GOLD);
+  }
+}
+
+/* Light spill. The bloom pyramid already holds a blurred copy of the
+   scene (wideCanvas); drawing it three times, additively, into a tiny
+   canvas that the page stretches behind everything lets the burst light
+   the room. Costs a few hundred pixels per frame. The hairline under the
+   frame tracks the timeline. */
+const lightEl = document.getElementById("light"), lightCtx = lightEl.getContext("2d");
+function lightFrame(t) {
+  if (!quality.bloom) { lightEl.style.opacity = 0; return; }   // bottom of the ladder: no spill
+  lightEl.style.opacity = "";
+  lightCtx.globalCompositeOperation = "copy";
+  lightCtx.drawImage(wideCanvas, 0, 0, 36, 40);
+  lightCtx.globalCompositeOperation = "lighter";
+  lightCtx.drawImage(wideCanvas, 0, 0, 36, 40);
+  lightCtx.drawImage(wideCanvas, 0, 0, 36, 40);
+  const f = loopDim(t);
+  if (f > 0.004) {
+    lightCtx.globalCompositeOperation = "source-over";
+    lightCtx.globalAlpha = f; lightCtx.fillStyle = "#000"; lightCtx.fillRect(0, 0, 36, 40); lightCtx.globalAlpha = 1;
+  }
+}
+
+/* The reel's function, call for call. (Embers ride along with the
+   cascade, since they're just willow tips that have let go.) */
+function fireworks(t) {
+  const sky = new NightSky(t);
+  sky.city_lights();
+  distant(sky, t);
+  if (t < BREAK) {
+    const path = ascent(CENTER, BREAK);
+    const heat = flame(t / BREAK);
+    sky.fuse(path, t, heat, "|!:..+'");
+  } else {
+    const age = t - BREAK;
+    sky.flash(CENTER, age);
+    const spread = age * (1 - .27 * exp(-age));
+    sky.chrysanthemum(CENTER, spread);
+    for (const shell of satellites) {
+      const dt = age - shell.delay;
+      if (dt < shell.life) sky.bloom(shell, dt);
+    }
+    const fall = gravity(age, 0.29);
+    for (const branch of willow) {
+      if (age < branch.life) sky.cascade(branch, age, fall);
+    }
+    sky.embers();
+  }
+  sky.reflect(sin(2 * pi * t / 3));
+  const out = sky.expose();
+  if (!warming) loopFade(t);
+  return out;
+}
+
+/* ------------------------------- playback ----------------------------- */
+/* ?t=5.5 freezes the animation at that second — handy for screenshots.
+   Stills always get full quality at the full 1080: the ladder is for
+   motion, and it shouldn't change a frame you've stopped to look at. */
+function still(t) { setQualityLevel(0); fitCanvas(true); fireworks(t); lightFrame(t); }
+
+const frozen = new URLSearchParams(location.search).get("t");
+if (frozen !== null && isFinite(parseFloat(frozen))) {
+  still(((parseFloat(frozen) % LENGTH) + LENGTH) % LENGTH);
+} else if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  still(5.5);
+  document.querySelector(".hint").textContent = "";
+} else {
+  /* Pre-warm the glyph atlas with the moments that invent the most
+     new colours, before the clock starts. Left to itself, the atlas
+     fills in during the first half-second of the burst — hundreds
+     of fillText calls landing on exactly the frames that can least
+     afford them. It's a dry run — expose() fills the atlas and
+     skips the drawing — so the page isn't held up painting frames
+     nobody will see. */
+  warming = true;
+  for (const t of [3.7, 4.8, 6.5, 11]) fireworks(t);
+  warming = false;
+
+  let start = performance.now(), held = null, heldDrawn = null, heldLevel = null, due = 0;
+  const restart = () => {
+    held = heldDrawn = null;
+    if (heldLevel !== null) {   // back from the still's full quality and 1080
+      setQualityLevel(heldLevel); heldLevel = null; fitCanvas(false);
+    }
+    start = performance.now(); due = 0;
+  };
+  addEventListener("pointerdown", restart);
+  /* Space or R replays; 1-8 hold the shell at its key moments
+     (ascent, break, first colour, satellites, full sphere, willow,
+     curtain, embers) until you click. A held moment renders once,
+     at full quality, and then the loop leaves it alone. */
+  const moments = [1.5, 3.7, 4.5, 5.5, 8, 11, 14, 17];
+  addEventListener("keydown", e => {
+    if (e.key === " " || e.key === "r" || e.key === "R") restart();
+    else if (e.key >= "1" && e.key <= "8") {
+      if (heldLevel === null) heldLevel = QUALITY.level;
+      held = moments[+e.key - 1];
+    }
+  });
+  onResize = () => { fitCanvas(held !== null); heldDrawn = null; due = 0; };
+
+  /* The reel runs at 60fps, so this does too. Without the cap a
+     120Hz phone asks for the whole scene every 8.3ms, misses, and
+     the misses are what read as glitching — capping doesn't lose
+     any motion the reel had, it just stops asking for frames there
+     was never time to draw.
+
+     The ladder watches two numbers, both smoothed: how long the
+     frame's own work takes, and how far apart the frames actually
+     land. The second one matters because canvas drawing is partly
+     asynchronous — the GPU can be the bottleneck while the
+     JavaScript looks perfectly healthy. Stepping down is quick
+     (checked every 24 frames, at most twice a second); stepping
+     back up takes six seconds of clear headroom and won't happen
+     within twelve seconds of a step down, so the quality can't
+     oscillate its way through every burst. */
+  let lastRender = 0, sinceCheck = 0, headroom = 0;
+  let emaWork = 8, emaInterval = 1000 / FPS, lastChange = performance.now();
+  requestAnimationFrame(function frame(now) {
+    requestAnimationFrame(frame);
+    if (held !== null) {
+      if (heldDrawn !== held) { still(held); heldDrawn = held; }
+      return;
+    }
+    if (now < due - 2) return;
+    const interval = lastRender ? now - lastRender : 1000 / FPS;
+    lastRender = now;
+    due = (due && due > now - 1000 / FPS) ? due + 1000 / FPS : now + 1000 / FPS;
+
+    const began = performance.now();
+    const tt = ((now - start) / 1000) % LENGTH;
+    fireworks(tt); lightFrame(tt);
+    const work = performance.now() - began;
+
+    emaWork += (work - emaWork) * 0.07;
+    if (interval < 120) emaInterval += (interval - emaInterval) * 0.07;
+    if (++sinceCheck < 24) return;
+    sinceCheck = 0;
+    if ((emaWork > 11 || emaInterval > 20.5) && QUALITY.level < QUALITY_LEVELS.length - 1
+        && now - lastChange > 600) {
+      setQualityLevel(QUALITY.level + 1);
+      lastChange = now; headroom = 0;
+      emaWork = 8; emaInterval = 1000 / FPS;   // judge the new step on its own frames
+    } else if (emaWork < 5.5 && emaInterval < 18 && QUALITY.level > 0) {
+      headroom += 24;
+      if (headroom >= 360 && now - lastChange > 12000) {
+        setQualityLevel(QUALITY.level - 1);
+        lastChange = now; headroom = 0;
+      }
+    } else headroom = 0;
+  });
+}
+</script>
+</body>
+</html>
